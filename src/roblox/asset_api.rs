@@ -1,0 +1,281 @@
+use std::io::{Cursor, Write};
+
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+use super::client::{
+    RobloxClient, data_url, hash_url, is_ok, json_array, json_f32, json_i64, json_str, read_json,
+};
+use crate::key::ApiKey;
+
+/// A texture referenced by a 3D thumbnail: its CDN hash and download URL.
+struct Texture {
+    hash: String,
+    url: String,
+}
+
+/// URLs of the OBJ/MTL/textures that make up a 3D thumbnail.
+struct MeshRefs {
+    obj: String,
+    mtl: String,
+    textures: Vec<Texture>,
+    /// Negated AABB max, written to `pos.txt` for items and bundles.
+    pos: Option<[f32; 3]>,
+}
+
+/// Downloads avatars, catalog items and bundles as zipped OBJ models.
+pub struct RobloxAssetApi {
+    client: RobloxClient,
+}
+
+impl RobloxAssetApi {
+    pub fn new(key: &ApiKey) -> Result<Self> {
+        Ok(Self {
+            client: RobloxClient::new(key)?,
+        })
+    }
+
+    // ---- user -----------------------------------------------------------
+
+    pub async fn user_id_by_username(&self, username: &str) -> Result<i64> {
+        let payload = json!({
+            "usernames": [username],
+            "excludeBannedUsers": false,
+        });
+
+        let resp = self
+            .client
+            .post_json("https://users.roblox.com/v1/usernames/users", &payload)
+            .await?;
+        let data = read_json(resp).await?;
+
+        let users = json_array(&data, "data")?;
+        let first = users.first().ok_or_else(|| anyhow!("User not found!"))?;
+        json_i64(first, "id")
+    }
+
+    /// Fetches the user's profile (fails if the user doesn't exist).
+    pub async fn user_detail(&self, user_id: i64) -> Result<Value> {
+        let resp = self
+            .client
+            .get(&format!("https://users.roblox.com/v1/users/{user_id}"))
+            .await?;
+        if !is_ok(&resp) {
+            bail!("User not found!");
+        }
+        let mut data = read_json(resp).await?;
+
+        // The thumbnail is informational only; don't fail the download over it.
+        let shot = self.user_shot(user_id).await.ok();
+        if let Value::Object(map) = &mut data {
+            map.insert("imageUrl".into(), shot.map_or(Value::Null, Value::String));
+        }
+
+        Ok(data)
+    }
+
+    pub async fn user_shot(&self, user_id: i64) -> Result<String> {
+        let payload = json!([{
+            "requestId": format!("{user_id}::Avatar:352x352:webp:regular"),
+            "type": "Avatar",
+            "targetId": user_id,
+            "token": "",
+            "format": "webp",
+            "size": "352x352",
+        }]);
+
+        let resp = self
+            .client
+            .post_json("https://thumbnails.roblox.com/v1/batch", &payload)
+            .await?;
+        let data = read_json(resp).await?;
+
+        let first = json_array(&data, "data")?
+            .first()
+            .ok_or_else(|| anyhow!("unexpected response: empty thumbnail batch"))?;
+        Ok(json_str(first, "imageUrl")?.to_string())
+    }
+
+    pub async fn zip_user_by_username(&self, username: &str) -> Result<String> {
+        let user_id = self.user_id_by_username(username).await?;
+        self.user_detail(user_id).await?;
+
+        let refs = self
+            .mesh_refs(
+                &format!("https://thumbnails.roblox.com/v1/users/avatar-3d?userId={user_id}"),
+                false,
+            )
+            .await?;
+        self.zip_mesh(username, &refs).await
+    }
+
+    pub async fn zip_user_by_id(&self, user_id: i64) -> Result<String> {
+        self.user_detail(user_id).await?;
+
+        let refs = self
+            .mesh_refs(
+                &format!("https://thumbnails.roblox.com/v1/users/avatar-3d?userId={user_id}"),
+                false,
+            )
+            .await?;
+        self.zip_mesh(&user_id.to_string(), &refs).await
+    }
+
+    // ---- item -----------------------------------------------------------
+
+    pub async fn item_detail(&self, item_id: i64) -> Result<Value> {
+        let resp = self
+            .client
+            .get(&format!(
+                "https://catalog.roblox.com/v1/catalog/items/{item_id}/details?itemType=Asset"
+            ))
+            .await?;
+        if !is_ok(&resp) {
+            bail!("Item not found!");
+        }
+        read_json(resp).await
+    }
+
+    pub async fn zip_item(&self, item_id: i64) -> Result<String> {
+        self.item_detail(item_id).await?;
+
+        let refs = self
+            .mesh_refs(
+                &format!("https://thumbnails.roblox.com/v1/assets-thumbnail-3d?assetId={item_id}"),
+                true,
+            )
+            .await?;
+        self.zip_mesh(&item_id.to_string(), &refs).await
+    }
+
+    // ---- bundle ---------------------------------------------------------
+
+    pub async fn bundle_detail(&self, bundle_id: i64) -> Result<Value> {
+        let data = self
+            .client
+            .get_json(&format!(
+                "https://catalog.roblox.com/v1/bundles/details?bundleIds[]={bundle_id}"
+            ))
+            .await?;
+
+        data.as_array()
+            .and_then(|arr| arr.first())
+            .cloned()
+            .ok_or_else(|| anyhow!("Bundle not found!"))
+    }
+
+    /// The ID of the bundle's `UserOutfit` item, which is what gets rendered in 3D.
+    pub async fn bundle_outfit_id(&self, bundle_id: i64) -> Result<i64> {
+        let bundle = self.bundle_detail(bundle_id).await?;
+
+        let outfit = json_array(&bundle, "items")?
+            .iter()
+            .find(|item| item.get("type").and_then(Value::as_str) == Some("UserOutfit"))
+            .ok_or_else(|| anyhow!("Bundle has no outfit!"))?;
+        json_i64(outfit, "id")
+    }
+
+    pub async fn zip_bundle(&self, bundle_id: i64) -> Result<String> {
+        let outfit_id = self.bundle_outfit_id(bundle_id).await?;
+
+        let refs = self
+            .mesh_refs(
+                &format!("https://thumbnails.roblox.com/v1/users/outfit-3d?outfitId={outfit_id}"),
+                true,
+            )
+            .await?;
+        self.zip_mesh(&bundle_id.to_string(), &refs).await
+    }
+
+    // ---- shared ---------------------------------------------------------
+
+    /// Resolves a 3D-thumbnail endpoint to the CDN URLs of its OBJ, MTL and textures.
+    async fn mesh_refs(&self, thumbnail_api: &str, with_pos: bool) -> Result<MeshRefs> {
+        let batch = self.client.get_json(thumbnail_api).await?;
+
+        let Some(mesh_url) = batch.get("imageUrl").and_then(Value::as_str) else {
+            let state = batch
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("Unknown");
+            bail!("3D thumbnail is not available (state: {state}), try again later");
+        };
+
+        let mesh = self.client.get_json(mesh_url).await?;
+
+        let textures = json_array(&mesh, "textures")?
+            .iter()
+            .map(|t| {
+                let hash = t
+                    .as_str()
+                    .ok_or_else(|| anyhow!("unexpected response: texture is not a string"))?;
+                Ok(Texture {
+                    hash: hash.to_string(),
+                    url: hash_url(hash),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        let pos = if with_pos {
+            let max = mesh
+                .get("aabb")
+                .and_then(|a| a.get("max"))
+                .ok_or_else(|| anyhow!("unexpected response: missing field 'aabb.max'"))?;
+            Some([
+                -json_f32(max, "x")?,
+                -json_f32(max, "z")?,
+                -json_f32(max, "y")?,
+            ])
+        } else {
+            None
+        };
+
+        Ok(MeshRefs {
+            obj: hash_url(json_str(&mesh, "obj")?),
+            mtl: hash_url(json_str(&mesh, "mtl")?),
+            textures,
+            pos,
+        })
+    }
+
+    /// Downloads the OBJ, MTL and textures and packs them into a base64 zip data URL.
+    ///
+    /// Texture hashes in the MTL are rewritten to `<name>_Tex<N>.png`.
+    async fn zip_mesh(&self, name: &str, refs: &MeshRefs) -> Result<String> {
+        let obj = self.client.get_text(&refs.obj).await?;
+        let mut mtl = self.client.get_text(&refs.mtl).await?;
+
+        let tex_names: Vec<String> = (1..=refs.textures.len())
+            .map(|i| format!("{name}_Tex{i}.png"))
+            .collect();
+
+        for (tex, tex_name) in refs.textures.iter().zip(&tex_names) {
+            mtl = mtl.replace(&tex.hash, tex_name);
+        }
+
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default();
+
+        for (tex, tex_name) in refs.textures.iter().zip(&tex_names) {
+            let data = self.client.get_bytes(&tex.url).await?;
+            zip.start_file(tex_name.as_str(), options)?;
+            zip.write_all(&data)?;
+        }
+
+        zip.start_file(format!("{name}.obj"), options)?;
+        zip.write_all(obj.as_bytes())?;
+
+        zip.start_file(format!("{name}.mtl"), options)?;
+        zip.write_all(mtl.as_bytes())?;
+
+        if let Some([x, y, z]) = refs.pos {
+            zip.start_file("pos.txt", options)?;
+            zip.write_all(format!("{x}\n{y}\n{z}").as_bytes())?;
+        }
+
+        let bytes = zip.finish()?.into_inner();
+        Ok(data_url("application/zip", &bytes))
+    }
+}

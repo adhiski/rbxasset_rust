@@ -1,7 +1,13 @@
 [package]
 name = "rbxasset_rust"
-version = "0.1.0"
+version = "1.0.1"
 edition = "2024"
+description = "Command-line tool for downloading and working with Roblox assets"
+license = "MIT"
+
+[[bin]]
+name = "rbxasset-cli"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
@@ -11,3 +17,9 @@ reqwest = { version = "0.13.5", features = ["json", "gzip", "brotli", "deflate"]
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt", "macros"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
