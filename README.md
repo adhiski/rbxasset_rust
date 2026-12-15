@@ -58,8 +58,8 @@ rbxasset-cli mesh --key <KEY>::<api/auth> --mesh-id <mesh_id>
 ```
 
 ## Contributors
-<a href="https://github.com/Faizdzn/rbxasset_rust/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=Faizdzn/rbxasset_rust" />
+<a href="https://github.com/adhiski/rbxasset_rust/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=adhiski/rbxasset_rust" />
 </a>
 
 Made with [contrib.rocks](https://contrib.rocks).
