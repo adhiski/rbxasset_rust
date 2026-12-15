@@ -91,17 +91,17 @@ impl RobloxModelApi {
 fn mesh_to_obj(mesh: &MeshData) -> Result<String> {
     let mut lines = vec!["o Mesh".to_string()];
 
-    for v in mesh.vertices.chunks_exact(3) {
+    for v in mesh.vertices.as_chunks::<3>().0 {
         lines.push(format!("v {} {} {}", v[0], v[1], v[2]));
     }
     lines.push(String::new());
 
-    for n in mesh.normals.chunks_exact(3) {
+    for n in mesh.normals.as_chunks::<3>().0 {
         lines.push(format!("vn {} {} {}", n[0], n[1], n[2]));
     }
     lines.push(String::new());
 
-    for uv in mesh.uvs.chunks_exact(2) {
+    for uv in mesh.uvs.as_chunks::<2>().0 {
         lines.push(format!("vt {} {}", uv[0], uv[1]));
     }
     lines.push(String::new());
@@ -113,7 +113,7 @@ fn mesh_to_obj(mesh: &MeshData) -> Result<String> {
         .get(lod_start..lod_end)
         .ok_or_else(|| anyhow!("Invalid mesh: LOD range is outside the face list"))?;
 
-    for f in faces.chunks_exact(3) {
+    for f in faces.as_chunks::<3>().0 {
         let (a, b, c) = (f[0] + 1, f[1] + 1, f[2] + 1);
         lines.push(format!("f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}"));
     }

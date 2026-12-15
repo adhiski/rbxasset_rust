@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -34,7 +34,7 @@ impl RobloxClient {
             .get(url)
             .send()
             .await
-            .with_context(|| format!("request to {url} failed"))
+            .context("network request failed")
     }
 
     pub async fn post_json(&self, url: &str, body: &Value) -> Result<Response> {
@@ -43,7 +43,7 @@ impl RobloxClient {
             .json(body)
             .send()
             .await
-            .with_context(|| format!("request to {url} failed"))
+            .context("network request failed")
     }
 
     /// GET a URL and parse the body as JSON (status is not checked).
@@ -68,8 +68,27 @@ pub async fn read_json(resp: Response) -> Result<Value> {
     let status = resp.status();
     let url = resp.url().to_string();
     let body = resp.bytes().await?;
-    serde_json::from_slice(&body)
-        .with_context(|| format!("invalid JSON from {url} (HTTP {status})"))
+    let data: Value = serde_json::from_slice(&body)
+        .with_context(|| format!("invalid JSON from {url} (HTTP {status})"))?;
+
+    // Surface Roblox's own error message, e.g. {"errors":[{"message":"Invalid API Key"}]}
+    if !status.is_success()
+        && let Some(message) = roblox_error(&data)
+    {
+        bail!("{message} (HTTP {status})");
+    }
+
+    Ok(data)
+}
+
+fn roblox_error(data: &Value) -> Option<String> {
+    let messages: Vec<&str> = data
+        .get("errors")?
+        .as_array()?
+        .iter()
+        .filter_map(|e| e.get("message").and_then(Value::as_str))
+        .collect();
+    (!messages.is_empty()).then(|| messages.join("; "))
 }
 
 pub fn is_ok(resp: &Response) -> bool {
