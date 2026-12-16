@@ -7,31 +7,58 @@ use serde_json::Value;
 
 use super::super::key::ApiKey;
 
-/// Shared HTTP client that sends the user's key on every request.
+/// Shared HTTP client. The user's key is sent only to Roblox's own API hosts
+/// (`roblox.com` over HTTPS), never to the CDN (`rbxcdn.com`) or anywhere
+/// else: the CDN is S3, which answers 403 "AWS authentication requires a
+/// valid Date or x-amz-date header" to any `Authorization` header, and the
+/// key must not leak to other hosts.
 pub struct RobloxClient {
     http: Client,
+    key_header: HeaderName,
+    key_value: HeaderValue,
+}
+
+/// True for `https://roblox.com/...` and `https://<anything>.roblox.com/...`.
+fn wants_key(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url
+            .host_str()
+            .is_some_and(|host| host == "roblox.com" || host.ends_with(".roblox.com"))
 }
 
 impl RobloxClient {
     pub fn new(key: &ApiKey) -> Result<Self> {
-        let mut value =
+        let mut key_value =
             HeaderValue::from_str(&key.value).context("API key contains invalid characters")?;
-        value.set_sensitive(true);
-
-        let mut headers = HeaderMap::new();
-        headers.insert(HeaderName::from_static(key.header_name()), value);
+        key_value.set_sensitive(true);
 
         let http = Client::builder()
-            .default_headers(headers)
             .build()
             .context("failed to build HTTP client")?;
 
-        Ok(Self { http })
+        Ok(Self {
+            http,
+            key_header: HeaderName::from_static(key.header_name()),
+            key_value,
+        })
+    }
+
+    /// The headers for a request to `url`: the key, or nothing.
+    fn headers_for(&self, url: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if wants_key(url) {
+            headers.insert(self.key_header.clone(), self.key_value.clone());
+        }
+        headers
     }
 
     pub async fn get(&self, url: &str) -> Result<Response> {
         self.http
             .get(url)
+            .headers(self.headers_for(url))
             .send()
             .await
             .context("network request failed")
@@ -40,6 +67,7 @@ impl RobloxClient {
     pub async fn post_json(&self, url: &str, body: &Value) -> Result<Response> {
         self.http
             .post(url)
+            .headers(self.headers_for(url))
             .json(body)
             .send()
             .await
@@ -53,13 +81,13 @@ impl RobloxClient {
 
     /// GET a URL and return its body as text, failing on non-success status.
     pub async fn get_text(&self, url: &str) -> Result<String> {
-        let resp = self.get(url).await?.error_for_status()?;
+        let resp = ensure_success(self.get(url).await?).await?;
         Ok(resp.text().await?)
     }
 
     /// GET a URL and return its body as bytes, failing on non-success status.
     pub async fn get_bytes(&self, url: &str) -> Result<Vec<u8>> {
-        let resp = self.get(url).await?.error_for_status()?;
+        let resp = ensure_success(self.get(url).await?).await?;
         Ok(resp.bytes().await?.to_vec())
     }
 }
@@ -83,6 +111,19 @@ pub async fn read_json(resp: Response) -> Result<Value> {
     }
 
     Ok(data)
+}
+
+/// Returns the response if its status is 2xx; otherwise fails with the URL,
+/// the HTTP status and the start of the body (unlike reqwest's
+/// `error_for_status`, which drops the body).
+pub async fn ensure_success(resp: Response) -> Result<Response> {
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp);
+    }
+    let url = resp.url().to_string();
+    let body = resp.bytes().await.unwrap_or_default();
+    bail!("request failed for {url} (HTTP {status}): response: {}", body_preview(&body))
 }
 
 /// Longest part of a response body put in an error message.
@@ -187,6 +228,32 @@ mod tests {
         // st = 31 ^ 'a' ^ 'b' = 31 ^ 97 ^ 98 = 28 -> 28 % 8 = 4
         assert_eq!(hash_url("ab"), "https://t4.rbxcdn.com/ab");
         assert_eq!(hash_url(""), "https://t7.rbxcdn.com/");
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::{RobloxClient, wants_key};
+    use crate::key::ApiKey;
+
+    #[test]
+    fn key_only_goes_to_roblox_api_hosts() {
+        assert!(wants_key("https://apis.roblox.com/assets/v1/assets/1"));
+        assert!(wants_key("https://thumbnails.roblox.com/v1/users/avatar-3d?userId=1"));
+        assert!(wants_key("https://roblox.com/"));
+        assert!(!wants_key("https://t4.rbxcdn.com/30DAY-Avatar-AD88-Obj"));
+        assert!(!wants_key("https://c0.rbxcdn.com/abc"));
+        assert!(!wants_key("https://evilroblox.com/"));
+        assert!(!wants_key("https://roblox.com.evil.net/"));
+        assert!(!wants_key("http://apis.roblox.com/"));
+        assert!(!wants_key("not a url"));
+    }
+
+    #[test]
+    fn cdn_requests_have_no_authorization_header() {
+        let client = RobloxClient::new(&ApiKey::parse("token::auth").unwrap()).unwrap();
+        assert!(client.headers_for("https://t4.rbxcdn.com/x").is_empty());
+        assert_eq!(client.headers_for("https://apis.roblox.com/x")["authorization"], "token");
     }
 }
 
