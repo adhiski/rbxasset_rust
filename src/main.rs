@@ -1,15 +1,12 @@
 mod header;
-mod key;
-mod parser;
-mod roblox;
 
 use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 
-use key::ApiKey;
-use roblox::{RobloxAssetApi, RobloxModelApi};
+use rbxasset_rust::ApiKey;
+use rbxasset_rust::{RobloxAssetApi, RobloxModelApi};
 
 #[derive(Parser)]
 #[command(name = "rbxasset-cli", version, about = header::main_head(false))]

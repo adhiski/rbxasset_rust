@@ -6,9 +6,9 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 use super::client::{
-    RobloxClient, data_url, hash_url, is_ok, json_array, json_f32, json_i64, json_str, read_json,
+    RobloxClient, data_url, ensure_ok, hash_url, json_array, json_f32, json_i64, json_str, read_json,
 };
-use crate::key::ApiKey;
+use super::super::key::ApiKey;
 
 /// A texture referenced by a 3D thumbnail: its CDN hash and download URL.
 struct Texture {
@@ -62,9 +62,7 @@ impl RobloxAssetApi {
             .client
             .get(&format!("https://users.roblox.com/v1/users/{user_id}"))
             .await?;
-        if !is_ok(&resp) {
-            bail!("User not found!");
-        }
+        let resp = ensure_ok(resp, "User not found!").await?;
         let mut data = read_json(resp).await?;
 
         // The thumbnail is informational only; don't fail the download over it.
@@ -132,9 +130,7 @@ impl RobloxAssetApi {
                 "https://catalog.roblox.com/v1/catalog/items/{item_id}/details?itemType=Asset"
             ))
             .await?;
-        if !is_ok(&resp) {
-            bail!("Item not found!");
-        }
+        let resp = ensure_ok(resp, "Item not found!").await?;
         read_json(resp).await
     }
 

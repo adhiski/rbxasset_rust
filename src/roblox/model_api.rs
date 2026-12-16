@@ -1,9 +1,9 @@
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 
-use super::client::{RobloxClient, data_url, is_ok, json_i64, json_str, read_json};
-use crate::key::ApiKey;
-use crate::parser::mesh::{self, MeshData};
+use super::client::{RobloxClient, data_url, ensure_ok, json_i64, json_str, read_json};
+use super::super::key::ApiKey;
+use super::super::parser::mesh::{self, MeshData};
 
 const ASSET_TYPE_IMAGE: i64 = 1;
 const ASSET_TYPE_MESH: i64 = 4;
@@ -29,9 +29,7 @@ impl RobloxModelApi {
                 "https://apis.roblox.com/asset-delivery-api/v1/assetId/{asset_id}"
             ))
             .await?;
-        if !is_ok(&resp) {
-            bail!("Asset not found!");
-        }
+        let resp = ensure_ok(resp, "Asset not found!").await?;
         read_json(resp).await
     }
 

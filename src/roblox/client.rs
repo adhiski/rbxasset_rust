@@ -5,7 +5,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Response, StatusCode};
 use serde_json::Value;
 
-use crate::key::ApiKey;
+use super::super::key::ApiKey;
 
 /// Shared HTTP client that sends the user's key on every request.
 pub struct RobloxClient {
@@ -93,6 +93,26 @@ fn roblox_error(data: &Value) -> Option<String> {
 
 pub fn is_ok(resp: &Response) -> bool {
     resp.status() == StatusCode::OK
+}
+
+/// Returns the response if it is 200 OK; otherwise fails with `what`, the
+/// HTTP status and why (Roblox's error message, or the raw body).
+pub async fn ensure_ok(resp: Response, what: &str) -> Result<Response> {
+    if is_ok(&resp) {
+        return Ok(resp);
+    }
+
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    let reason = match serde_json::from_str::<Value>(&body) {
+        Ok(data) => roblox_error(&data).unwrap_or_else(|| data.to_string()),
+        Err(_) => body.trim().to_string(),
+    };
+
+    if reason.is_empty() {
+        bail!("{what} (HTTP {status})");
+    }
+    bail!("{what} (HTTP {status}): {reason}");
 }
 
 /// Turns a Roblox CDN hash into its `tN.rbxcdn.com` URL.
