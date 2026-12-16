@@ -68,8 +68,12 @@ pub async fn read_json(resp: Response) -> Result<Value> {
     let status = resp.status();
     let url = resp.url().to_string();
     let body = resp.bytes().await?;
-    let data: Value = serde_json::from_slice(&body)
-        .with_context(|| format!("invalid JSON from {url} (HTTP {status})"))?;
+    let data: Value = serde_json::from_slice(&body).map_err(|err| {
+        anyhow!(
+            "invalid JSON from {url} (HTTP {status}): {err}; response: {}",
+            body_preview(&body)
+        )
+    })?;
 
     // Surface Roblox's own error message, e.g. {"errors":[{"message":"Invalid API Key"}]}
     if !status.is_success()
@@ -79,6 +83,28 @@ pub async fn read_json(resp: Response) -> Result<Value> {
     }
 
     Ok(data)
+}
+
+/// Longest part of a response body put in an error message.
+const MAX_PREVIEW: usize = 500;
+
+/// The start of a response body for error messages: one line, at most
+/// [`MAX_PREVIEW`] characters, or "(empty)".
+fn body_preview(body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    let text = text.trim();
+    if text.is_empty() {
+        return "(empty)".into();
+    }
+    let mut preview: String = text
+        .chars()
+        .take(MAX_PREVIEW)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if text.chars().count() > MAX_PREVIEW {
+        preview.push_str("...");
+    }
+    preview
 }
 
 fn roblox_error(data: &Value) -> Option<String> {
@@ -161,5 +187,18 @@ mod tests {
         // st = 31 ^ 'a' ^ 'b' = 31 ^ 97 ^ 98 = 28 -> 28 % 8 = 4
         assert_eq!(hash_url("ab"), "https://t4.rbxcdn.com/ab");
         assert_eq!(hash_url(""), "https://t7.rbxcdn.com/");
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::{MAX_PREVIEW, body_preview};
+
+    #[test]
+    fn previews_are_short_single_lines() {
+        assert_eq!(body_preview(b""), "(empty)");
+        assert_eq!(body_preview(b"  <Error>\n<Code>AccessDenied</Code></Error> "), "<Error> <Code>AccessDenied</Code></Error>");
+        let long = "x".repeat(MAX_PREVIEW + 10);
+        assert_eq!(body_preview(long.as_bytes()).chars().count(), MAX_PREVIEW + 3);
     }
 }
