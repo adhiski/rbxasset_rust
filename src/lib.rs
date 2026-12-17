@@ -74,6 +74,11 @@ pub async fn model(key: &str, model_id: i64) -> Result<String> {
     model_api(key)?.rbxm_file(model_id).await
 }
 
+/// Avatar item .rbxm as `data:binary/octet-stream;base64,...`, with its asset type id.
+pub async fn avatar_item(key: &str, asset_id: i64) -> Result<(String, i64)> {
+    model_api(key)?.avatar_item_file(asset_id).await
+}
+
 /// Parses `rbxassetid://<id>` into `<mesh/image>/<asset_id>`.
 pub async fn rbx_asset(key: &str, asset_url: &str) -> Result<String> {
     model_api(key)?.parse_rbx_asset_id(asset_url).await

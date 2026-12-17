@@ -10,6 +10,15 @@ const ASSET_TYPE_MESH: i64 = 4;
 const ASSET_TYPE_MODEL: i64 = 10;
 const ASSET_TYPE_PACKAGE: i64 = 40;
 
+/// Asset types an avatar can wear, plus Model (10) for the character rigs.
+/// T-Shirt 2, Hat 8, Shirt 11, Pants 12, Head 17, Face 18, Torso and limbs
+/// 27-31, accessories 41-47, layered clothing 64-72, eyebrows and eyelashes
+/// 76-77, DynamicHead 79.
+const AVATAR_ITEM_TYPES: &[i64] = &[
+    2, 8, 10, 11, 12, 17, 18, 27, 28, 29, 30, 31, 41, 42, 43, 44, 45, 46, 47, 64, 65, 66, 67, 68,
+    69, 70, 71, 72, 76, 77, 79,
+];
+
 /// Downloads single assets (images, meshes, models) via the asset delivery API.
 pub struct RobloxModelApi {
     client: RobloxClient,
@@ -51,6 +60,18 @@ impl RobloxModelApi {
             )
             .await?;
         Ok(data_url("binary/octet-stream", &file))
+    }
+
+    /// An avatar item's .rbxm (accessory, clothing, face, body part, head)
+    /// and its asset type id.
+    pub async fn avatar_item_file(&self, asset_id: i64) -> Result<(String, i64)> {
+        let asset = self.request_asset(asset_id).await?;
+        let asset_type = json_i64(&asset, "assetTypeId")?;
+        if !AVATAR_ITEM_TYPES.contains(&asset_type) {
+            bail!("This asset is not an avatar item!");
+        }
+        let file = self.client.get_bytes(json_str(&asset, "location")?).await?;
+        Ok((data_url("binary/octet-stream", &file), asset_type))
     }
 
     pub async fn mesh_file(&self, mesh_id: i64) -> Result<String> {
