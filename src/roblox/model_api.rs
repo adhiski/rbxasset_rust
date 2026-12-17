@@ -19,6 +19,9 @@ const AVATAR_ITEM_TYPES: &[i64] = &[
     69, 70, 71, 72, 76, 77, 79,
 ];
 
+const ASSET_TYPE_HEAD: i64 = 17;
+const ASSET_TYPE_DYNAMIC_HEAD: i64 = 79;
+
 /// Downloads single assets (images, meshes, models) via the asset delivery API.
 pub struct RobloxModelApi {
     client: RobloxClient,
@@ -29,6 +32,21 @@ impl RobloxModelApi {
         Ok(Self {
             client: RobloxClient::new(key)?,
         })
+    }
+
+    /// The asset's download info in a given `Roblox-AssetFormat` (e.g.
+    /// `avatar_meshpart_head`), as Roblox's own avatar code asks for it.
+    async fn request_asset_format(&self, asset_id: i64, format: &str) -> Result<Value> {
+        let resp = self
+            .client
+            .get_with_header(
+                &format!("https://apis.roblox.com/asset-delivery-api/v1/assetId/{asset_id}"),
+                "roblox-assetformat",
+                format,
+            )
+            .await?;
+        let resp = ensure_ok(resp, "Asset not found!").await?;
+        read_json(resp).await
     }
 
     pub async fn request_asset(&self, asset_id: i64) -> Result<Value> {
@@ -70,6 +88,14 @@ impl RobloxModelApi {
         if !AVATAR_ITEM_TYPES.contains(&asset_type) {
             bail!("This asset is not an avatar item!");
         }
+        // Heads come as a legacy SpecialMesh by default. Dynamic heads then
+        // lose their real mesh, face texture and cage; the MeshPart format has
+        // them (it is what Roblox's avatar code and BTRoblox ask for).
+        let asset = if asset_type == ASSET_TYPE_HEAD || asset_type == ASSET_TYPE_DYNAMIC_HEAD {
+            self.request_asset_format(asset_id, "avatar_meshpart_head").await.unwrap_or(asset)
+        } else {
+            asset
+        };
         let file = self.client.get_bytes(json_str(&asset, "location")?).await?;
         Ok((data_url("binary/octet-stream", &file), asset_type))
     }

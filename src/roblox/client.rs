@@ -90,6 +90,18 @@ impl RobloxClient {
             .context("network request failed")
     }
 
+    /// GET `url` with the key and one more header.
+    pub async fn get_with_header(&self, url: &str, name: &'static str, value: &str) -> Result<Response> {
+        let mut headers = self.headers_for(url);
+        headers.insert(HeaderName::from_static(name), HeaderValue::from_str(value).context("invalid header value")?);
+        self.http
+            .get(url)
+            .headers(headers)
+            .send()
+            .await
+            .context("network request failed")
+    }
+
     pub async fn post_json(&self, url: &str, body: &Value) -> Result<Response> {
         self.http
             .post(url)

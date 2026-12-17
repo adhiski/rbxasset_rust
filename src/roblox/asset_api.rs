@@ -25,6 +25,8 @@ struct MeshRefs {
     pos: Option<[f32; 3]>,
 }
 
+const ASSET_TYPE_DYNAMIC_HEAD: i64 = 79;
+
 /// Downloads avatars, catalog items and bundles as zipped OBJ models.
 pub struct RobloxAssetApi {
     client: RobloxClient,
@@ -181,6 +183,26 @@ impl RobloxAssetApi {
     }
 
     pub async fn zip_bundle(&self, bundle_id: i64) -> Result<String> {
+        let bundle = self.bundle_detail(bundle_id).await?;
+
+        // Roblox's 3D render of a dynamic head bundle's outfit points at a file
+        // its CDN refuses (403), so such a bundle is its head: the head's own
+        // 3D thumbnail has the face on it.
+        if bundle.get("bundleType").and_then(Value::as_str) == Some("DynamicHead") {
+            let head = json_array(&bundle, "items")?
+                .iter()
+                .find(|item| item.get("assetType").and_then(Value::as_i64) == Some(ASSET_TYPE_DYNAMIC_HEAD))
+                .ok_or_else(|| anyhow!("Bundle has no head!"))?;
+            let head_id = json_i64(head, "id")?;
+            let refs = self
+                .mesh_refs(
+                    &format!("https://thumbnails.roblox.com/v1/assets-thumbnail-3d?assetId={head_id}"),
+                    true,
+                )
+                .await?;
+            return self.zip_mesh(&bundle_id.to_string(), &refs).await;
+        }
+
         let outfit_id = self.bundle_outfit_id(bundle_id).await?;
 
         let refs = self
