@@ -37,6 +37,13 @@ impl RobloxAssetApi {
         })
     }
 
+    /// Like [`Self::new`], but `catalog.roblox.com` requests use `catalog_key`.
+    pub fn with_catalog_key(key: &ApiKey, catalog_key: &ApiKey) -> Result<Self> {
+        Ok(Self {
+            client: RobloxClient::new(key)?.with_catalog_key(catalog_key)?,
+        })
+    }
+
     // ---- user -----------------------------------------------------------
 
     pub async fn user_id_by_username(&self, username: &str) -> Result<i64> {

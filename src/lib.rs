@@ -54,6 +54,22 @@ pub async fn character_by_username(key: &str, username: &str) -> Result<String> 
     asset_api(key)?.zip_user_by_username(username).await
 }
 
+/// [`bundle`], with `catalog_key` (same format as `key`) used for the
+/// catalog.roblox.com lookup instead of `key`.
+pub async fn bundle_with_catalog_key(key: &str, catalog_key: &str, bundle_id: i64) -> Result<String> {
+    RobloxAssetApi::with_catalog_key(&ApiKey::parse(key)?, &ApiKey::parse(catalog_key)?)?
+        .zip_bundle(bundle_id)
+        .await
+}
+
+/// [`item`], with `catalog_key` (same format as `key`) used for the
+/// catalog.roblox.com lookup instead of `key`.
+pub async fn item_with_catalog_key(key: &str, catalog_key: &str, item_id: i64) -> Result<String> {
+    RobloxAssetApi::with_catalog_key(&ApiKey::parse(key)?, &ApiKey::parse(catalog_key)?)?
+        .zip_item(item_id)
+        .await
+}
+
 /// Item .zip as `data:application/zip;base64,...`.
 pub async fn item(key: &str, item_id: i64) -> Result<String> {
     asset_api(key)?.zip_item(item_id).await

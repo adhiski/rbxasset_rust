@@ -16,6 +16,20 @@ pub struct RobloxClient {
     http: Client,
     key_header: HeaderName,
     key_value: HeaderValue,
+    /// Sent instead of the key to `catalog.roblox.com`, when set (see
+    /// [`Self::with_catalog_key`]).
+    catalog_key: Option<(HeaderName, HeaderValue)>,
+}
+
+/// The catalog read API. A signed-in user's OAuth token gets 403 "Scope not
+/// authorized" there, so callers can give it its own key.
+const CATALOG_HOST: &str = "catalog.roblox.com";
+
+fn key_header(key: &ApiKey) -> Result<(HeaderName, HeaderValue)> {
+    let mut value =
+        HeaderValue::from_str(&key.value).context("API key contains invalid characters")?;
+    value.set_sensitive(true);
+    Ok((HeaderName::from_static(key.header_name()), value))
 }
 
 /// True for `https://roblox.com/...` and `https://<anything>.roblox.com/...`.
@@ -31,9 +45,7 @@ fn wants_key(url: &str) -> bool {
 
 impl RobloxClient {
     pub fn new(key: &ApiKey) -> Result<Self> {
-        let mut key_value =
-            HeaderValue::from_str(&key.value).context("API key contains invalid characters")?;
-        key_value.set_sensitive(true);
+        let (key_header, key_value) = key_header(key)?;
 
         let http = Client::builder()
             .build()
@@ -41,17 +53,31 @@ impl RobloxClient {
 
         Ok(Self {
             http,
-            key_header: HeaderName::from_static(key.header_name()),
+            key_header,
             key_value,
+            catalog_key: None,
         })
+    }
+
+    /// Uses `key` for `catalog.roblox.com` requests instead of the main key.
+    pub fn with_catalog_key(mut self, key: &ApiKey) -> Result<Self> {
+        self.catalog_key = Some(key_header(key)?);
+        Ok(self)
     }
 
     /// The headers for a request to `url`: the key, or nothing.
     fn headers_for(&self, url: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
-        if wants_key(url) {
-            headers.insert(self.key_header.clone(), self.key_value.clone());
+        if !wants_key(url) {
+            return headers;
         }
+        let catalog = reqwest::Url::parse(url)
+            .ok()
+            .is_some_and(|u| u.host_str() == Some(CATALOG_HOST));
+        match (&self.catalog_key, catalog) {
+            (Some((name, value)), true) => headers.insert(name.clone(), value.clone()),
+            _ => headers.insert(self.key_header.clone(), self.key_value.clone()),
+        };
         headers
     }
 
@@ -254,6 +280,17 @@ mod key_tests {
         let client = RobloxClient::new(&ApiKey::parse("token::auth").unwrap()).unwrap();
         assert!(client.headers_for("https://t4.rbxcdn.com/x").is_empty());
         assert_eq!(client.headers_for("https://apis.roblox.com/x")["authorization"], "token");
+        assert_eq!(client.headers_for("https://catalog.roblox.com/x")["authorization"], "token");
+
+        let client = RobloxClient::new(&ApiKey::parse("token::auth").unwrap())
+            .unwrap()
+            .with_catalog_key(&ApiKey::parse("k::api").unwrap())
+            .unwrap();
+        let catalog = client.headers_for("https://catalog.roblox.com/v1/bundles/details");
+        assert_eq!(catalog["x-api-key"], "k");
+        assert!(catalog.get("authorization").is_none());
+        assert_eq!(client.headers_for("https://thumbnails.roblox.com/x")["authorization"], "token");
+        assert!(client.headers_for("https://t4.rbxcdn.com/x").is_empty());
     }
 }
 
