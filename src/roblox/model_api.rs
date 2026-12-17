@@ -14,9 +14,11 @@ const ASSET_TYPE_PACKAGE: i64 = 40;
 /// T-Shirt 2, Hat 8, Shirt 11, Pants 12, Head 17, Face 18, Torso and limbs
 /// 27-31, accessories 41-47, layered clothing 64-72, eyebrows and eyelashes
 /// 76-77, DynamicHead 79.
+/// Wearables and body parts, plus animations for the avatar editor's preview:
+/// Animation (24), the avatar animation packs (48-56), emotes (61) and moods (78).
 const AVATAR_ITEM_TYPES: &[i64] = &[
-    2, 8, 10, 11, 12, 17, 18, 27, 28, 29, 30, 31, 41, 42, 43, 44, 45, 46, 47, 64, 65, 66, 67, 68,
-    69, 70, 71, 72, 76, 77, 79,
+    2, 8, 10, 11, 12, 17, 18, 24, 27, 28, 29, 30, 31, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
+    52, 53, 54, 55, 56, 61, 64, 65, 66, 67, 68, 69, 70, 71, 72, 76, 77, 78, 79,
 ];
 
 const ASSET_TYPE_HEAD: i64 = 17;
