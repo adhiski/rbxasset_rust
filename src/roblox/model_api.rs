@@ -116,11 +116,16 @@ impl RobloxModelApi {
         Ok(data_url("text/plain", mesh_to_obj(&mesh)?.as_bytes()))
     }
 
+    /// Like BTRoblox, this does not check the asset's type: textures come as
+    /// more than just Image assets (the Korblox legs, for one), so what counts
+    /// is that the file is a picture.
     pub async fn image_file(&self, image_id: i64) -> Result<String> {
-        let file = self
-            .download_asset(image_id, &[ASSET_TYPE_IMAGE], "Image cant be downloaded!")
-            .await?;
-        Ok(data_url("image/png", &file))
+        let asset = self.request_asset(image_id).await?;
+        let file = self.client.get_bytes(json_str(&asset, "location")?).await?;
+        let Some(mime) = image_mime(&file) else {
+            bail!("Image cant be downloaded!");
+        };
+        Ok(data_url(mime, &file))
     }
 
     /// Turns `rbxassetid://<id>` into `mesh/<id>` or `image/<id>` (empty for other types).
@@ -137,6 +142,23 @@ impl RobloxModelApi {
             ASSET_TYPE_IMAGE => format!("image/{id}"),
             _ => String::new(),
         })
+    }
+}
+
+/// The image type of a file by its first bytes, or None when it is no picture.
+fn image_mime(file: &[u8]) -> Option<&'static str> {
+    if file.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if file.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if file.len() > 12 && &file[..4] == b"RIFF" && &file[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if file.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if file.starts_with(b"BM") {
+        Some("image/bmp")
+    } else {
+        None
     }
 }
 
@@ -177,6 +199,14 @@ fn mesh_to_obj(mesh: &MeshData) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_pictures_by_their_first_bytes() {
+        assert_eq!(image_mime(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
+        assert_eq!(image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(image_mime(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(image_mime(b"<roblox xml"), None);
+    }
 
     #[test]
     fn writes_obj_using_first_lod() {
