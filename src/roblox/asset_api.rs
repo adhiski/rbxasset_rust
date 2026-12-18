@@ -43,6 +43,12 @@ const RIG_MODEL_ID: i64 = 11829118051;
 /// DynamicHead 79: the body parts, which move the rig's joints to fit them.
 const BODY_PART_TYPES: &[i64] = &[17, 27, 28, 29, 30, 31, ASSET_TYPE_DYNAMIC_HEAD];
 
+/// Hat 8, accessories 41-47 (hair, face, neck, shoulder, front, back, waist),
+/// 57-58 (ear, eye), layered clothing 64-72 and eyebrows/eyelashes 76-77:
+/// their attachments say which part each one is on, so it follows that
+/// part's bone.
+const ACCESSORY_TYPES: &[i64] = &[8, 41, 42, 43, 44, 45, 46, 47, 57, 58, 64, 65, 66, 67, 68, 69, 70, 71, 72, 76, 77];
+
 /// Downloads avatars, catalog items and bundles as zipped OBJ models.
 pub struct RobloxAssetApi {
     client: RobloxClient,
@@ -154,9 +160,10 @@ impl RobloxAssetApi {
 
     /// The `rig/` files of a character zip: `avatar.json` (Roblox's avatar:
     /// body type, scales, assets), `rig.rbxm` (the R6/R15 rigs) and
-    /// `<asset id>.rbxm` for each body part worn. None when any of them cannot
-    /// be had: the zip is still made, and bones are then guessed from the
-    /// shape of the body.
+    /// `<asset id>.rbxm` for each body part and accessory worn. None when the
+    /// avatar, the rig or a body part cannot be had: the zip is still made, and
+    /// bones are then guessed from the shape of the body. An accessory that
+    /// cannot be had is left out (it then follows the part nearest to it).
     async fn rig_files(&self, user_id: i64) -> Option<RigFiles> {
         let avatar = self
             .client
@@ -164,18 +171,21 @@ impl RobloxAssetApi {
             .await
             .ok()?;
 
-        let body_parts: Vec<i64> = avatar
-            .get("assets")
-            .and_then(Value::as_array)?
-            .iter()
-            .filter(|a| {
-                a.get("assetType")
-                    .and_then(|t| t.get("id"))
-                    .and_then(Value::as_i64)
-                    .is_some_and(|t| BODY_PART_TYPES.contains(&t))
-            })
-            .filter_map(|a| a.get("id").and_then(Value::as_i64))
-            .collect();
+        let assets = avatar.get("assets").and_then(Value::as_array)?;
+        let of_types = |types: &[i64]| -> Vec<i64> {
+            assets
+                .iter()
+                .filter(|a| {
+                    a.get("assetType")
+                        .and_then(|t| t.get("id"))
+                        .and_then(Value::as_i64)
+                        .is_some_and(|t| types.contains(&t))
+                })
+                .filter_map(|a| a.get("id").and_then(Value::as_i64))
+                .collect()
+        };
+        let body_parts = of_types(BODY_PART_TYPES);
+        let accessories = of_types(ACCESSORY_TYPES);
 
         let mut files = vec![("rig/avatar.json".to_string(), serde_json::to_vec(&avatar).ok()?)];
         let (rig, _) = self.model.avatar_item_bytes(RIG_MODEL_ID).await.ok()?;
@@ -183,6 +193,11 @@ impl RobloxAssetApi {
         for id in body_parts {
             let (file, _) = self.model.avatar_item_bytes(id).await.ok()?;
             files.push((format!("rig/{id}.rbxm"), file));
+        }
+        for id in accessories {
+            if let Ok((file, _)) = self.model.avatar_item_bytes(id).await {
+                files.push((format!("rig/{id}.rbxm"), file));
+            }
         }
         Some(RigFiles { files })
     }
