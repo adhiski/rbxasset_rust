@@ -85,6 +85,12 @@ impl RobloxModelApi {
     /// An avatar item's .rbxm (accessory, clothing, face, body part, head)
     /// and its asset type id.
     pub async fn avatar_item_file(&self, asset_id: i64) -> Result<(String, i64)> {
+        let (file, asset_type) = self.avatar_item_bytes(asset_id).await?;
+        Ok((data_url("binary/octet-stream", &file), asset_type))
+    }
+
+    /// [`Self::avatar_item_file`] as raw .rbxm bytes.
+    pub async fn avatar_item_bytes(&self, asset_id: i64) -> Result<(Vec<u8>, i64)> {
         let asset = self.request_asset(asset_id).await?;
         let asset_type = json_i64(&asset, "assetTypeId")?;
         if !AVATAR_ITEM_TYPES.contains(&asset_type) {
@@ -99,7 +105,7 @@ impl RobloxModelApi {
             asset
         };
         let file = self.client.get_bytes(json_str(&asset, "location")?).await?;
-        Ok((data_url("binary/octet-stream", &file), asset_type))
+        Ok((file, asset_type))
     }
 
     pub async fn mesh_file(&self, mesh_id: i64) -> Result<String> {

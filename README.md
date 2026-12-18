@@ -32,6 +32,8 @@ rbxasset-cli character --key <KEY>::<api/auth> --username <username>
 ```sh
 rbxasset-cli character --key <KEY>::<api/auth> --user-id <user_id>
 ```
+
+A character .zip also has a `rig/` folder, for putting bones at the avatar's real joints: `avatar.json` (Roblox's avatar: body type, scales, assets), `rig.rbxm` (Roblox's R6 and R15 character rigs) and `<asset_id>.rbxm` for each body part the avatar wears. The folder is left out when any of these cannot be downloaded.
 - Getting Item .zip (Base64 -> `data:application/zip;base64,<data>`):
 ```sh
 rbxasset-cli item --key <KEY>::<api/auth> --item-id <item_id>

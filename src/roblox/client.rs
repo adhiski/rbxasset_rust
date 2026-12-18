@@ -117,6 +117,18 @@ impl RobloxClient {
         read_json(self.get(url).await?).await
     }
 
+    /// GET a public endpoint without the key and parse it as JSON, failing on
+    /// non-success status. For APIs that need no key and may refuse one.
+    pub async fn get_public_json(&self, url: &str) -> Result<Value> {
+        let resp = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .context("network request failed")?;
+        read_json(ensure_success(resp).await?).await
+    }
+
     /// GET a URL and return its body as text, failing on non-success status.
     pub async fn get_text(&self, url: &str) -> Result<String> {
         let resp = ensure_success(self.get(url).await?).await?;

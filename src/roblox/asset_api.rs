@@ -9,6 +9,7 @@ use super::client::{
     RobloxClient, data_url, ensure_ok, hash_url, json_array, json_f32, json_i64, json_str, read_json,
 };
 use super::super::key::ApiKey;
+use super::model_api::RobloxModelApi;
 
 /// A texture referenced by a 3D thumbnail: its CDN hash and download URL.
 struct Texture {
@@ -25,17 +26,35 @@ struct MeshRefs {
     pos: Option<[f32; 3]>,
 }
 
+/// Files added to a character zip under `rig/`, for placing bones at the
+/// avatar's real joints: the avatar's config, the character rig model and
+/// the body parts it wears.
+struct RigFiles {
+    files: Vec<(String, Vec<u8>)>,
+}
+
 const ASSET_TYPE_DYNAMIC_HEAD: i64 = 79;
+
+/// Roblox's R6 and R15 character rigs (the Motor6Ds and RigAttachments), the
+/// model the avatar editor reads its rigs from.
+const RIG_MODEL_ID: i64 = 11829118051;
+
+/// Head 17, Torso 27, Right Arm 28, Left Arm 29, Left Leg 30, Right Leg 31,
+/// DynamicHead 79: the body parts, which move the rig's joints to fit them.
+const BODY_PART_TYPES: &[i64] = &[17, 27, 28, 29, 30, 31, ASSET_TYPE_DYNAMIC_HEAD];
 
 /// Downloads avatars, catalog items and bundles as zipped OBJ models.
 pub struct RobloxAssetApi {
     client: RobloxClient,
+    /// For the .rbxm files of a character's rig.
+    model: RobloxModelApi,
 }
 
 impl RobloxAssetApi {
     pub fn new(key: &ApiKey) -> Result<Self> {
         Ok(Self {
             client: RobloxClient::new(key)?,
+            model: RobloxModelApi::new(key)?,
         })
     }
 
@@ -43,6 +62,7 @@ impl RobloxAssetApi {
     pub fn with_catalog_key(key: &ApiKey, catalog_key: &ApiKey) -> Result<Self> {
         Ok(Self {
             client: RobloxClient::new(key)?.with_catalog_key(catalog_key)?,
+            model: RobloxModelApi::new(key)?,
         })
     }
 
@@ -115,7 +135,8 @@ impl RobloxAssetApi {
                 false,
             )
             .await?;
-        self.zip_mesh(username, &refs).await
+        let rig = self.rig_files(user_id).await;
+        self.zip_mesh(username, &refs, rig.as_ref()).await
     }
 
     pub async fn zip_user_by_id(&self, user_id: i64) -> Result<String> {
@@ -127,7 +148,43 @@ impl RobloxAssetApi {
                 false,
             )
             .await?;
-        self.zip_mesh(&user_id.to_string(), &refs).await
+        let rig = self.rig_files(user_id).await;
+        self.zip_mesh(&user_id.to_string(), &refs, rig.as_ref()).await
+    }
+
+    /// The `rig/` files of a character zip: `avatar.json` (Roblox's avatar:
+    /// body type, scales, assets), `rig.rbxm` (the R6/R15 rigs) and
+    /// `<asset id>.rbxm` for each body part worn. None when any of them cannot
+    /// be had: the zip is still made, and bones are then guessed from the
+    /// shape of the body.
+    async fn rig_files(&self, user_id: i64) -> Option<RigFiles> {
+        let avatar = self
+            .client
+            .get_public_json(&format!("https://avatar.roblox.com/v2/avatar/users/{user_id}/avatar"))
+            .await
+            .ok()?;
+
+        let body_parts: Vec<i64> = avatar
+            .get("assets")
+            .and_then(Value::as_array)?
+            .iter()
+            .filter(|a| {
+                a.get("assetType")
+                    .and_then(|t| t.get("id"))
+                    .and_then(Value::as_i64)
+                    .is_some_and(|t| BODY_PART_TYPES.contains(&t))
+            })
+            .filter_map(|a| a.get("id").and_then(Value::as_i64))
+            .collect();
+
+        let mut files = vec![("rig/avatar.json".to_string(), serde_json::to_vec(&avatar).ok()?)];
+        let (rig, _) = self.model.avatar_item_bytes(RIG_MODEL_ID).await.ok()?;
+        files.push(("rig/rig.rbxm".to_string(), rig));
+        for id in body_parts {
+            let (file, _) = self.model.avatar_item_bytes(id).await.ok()?;
+            files.push((format!("rig/{id}.rbxm"), file));
+        }
+        Some(RigFiles { files })
     }
 
     // ---- item -----------------------------------------------------------
@@ -152,7 +209,7 @@ impl RobloxAssetApi {
                 true,
             )
             .await?;
-        self.zip_mesh(&item_id.to_string(), &refs).await
+        self.zip_mesh(&item_id.to_string(), &refs, None).await
     }
 
     // ---- bundle ---------------------------------------------------------
@@ -200,7 +257,7 @@ impl RobloxAssetApi {
                     true,
                 )
                 .await?;
-            return self.zip_mesh(&bundle_id.to_string(), &refs).await;
+            return self.zip_mesh(&bundle_id.to_string(), &refs, None).await;
         }
 
         let outfit_id = self.bundle_outfit_id(bundle_id).await?;
@@ -211,7 +268,7 @@ impl RobloxAssetApi {
                 true,
             )
             .await?;
-        self.zip_mesh(&bundle_id.to_string(), &refs).await
+        self.zip_mesh(&bundle_id.to_string(), &refs, None).await
     }
 
     // ---- shared ---------------------------------------------------------
@@ -268,7 +325,7 @@ impl RobloxAssetApi {
     /// Downloads the OBJ, MTL and textures and packs them into a base64 zip data URL.
     ///
     /// Texture hashes in the MTL are rewritten to `<name>_Tex<N>.png`.
-    async fn zip_mesh(&self, name: &str, refs: &MeshRefs) -> Result<String> {
+    async fn zip_mesh(&self, name: &str, refs: &MeshRefs, rig: Option<&RigFiles>) -> Result<String> {
         let obj = self.client.get_text(&refs.obj).await?;
         let mut mtl = self.client.get_text(&refs.mtl).await?;
 
@@ -298,6 +355,11 @@ impl RobloxAssetApi {
         if let Some([x, y, z]) = refs.pos {
             zip.start_file("pos.txt", options)?;
             zip.write_all(format!("{x}\n{y}\n{z}").as_bytes())?;
+        }
+
+        for (path, data) in rig.map_or(&[][..], |r| &r.files[..]) {
+            zip.start_file(path.as_str(), options)?;
+            zip.write_all(data)?;
         }
 
         let bytes = zip.finish()?.into_inner();
