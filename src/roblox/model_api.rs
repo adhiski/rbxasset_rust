@@ -110,7 +110,7 @@ impl RobloxModelApi {
         };
         let location = json_str(&asset, "location")?;
         if location.trim().is_empty() {
-            bail!("Asset download URL is not available!");
+            bail!("Asset download URL is not available! Please try again later...");
         }
         let file = self.client.get_bytes(location).await?;
         Ok((file, asset_type))
