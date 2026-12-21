@@ -68,7 +68,11 @@ impl RobloxModelApi {
         if !allowed.contains(&json_i64(&asset, "assetTypeId")?) {
             bail!("{err}");
         }
-        self.client.get_bytes(json_str(&asset, "location")?).await
+        let location = json_str(&asset, "location")?;
+        if location.trim().is_empty() {
+            bail!("Asset download URL is not available!");
+        }
+        self.client.get_bytes(location).await
     }
 
     pub async fn rbxm_file(&self, model_id: i64) -> Result<String> {
@@ -104,7 +108,11 @@ impl RobloxModelApi {
         } else {
             asset
         };
-        let file = self.client.get_bytes(json_str(&asset, "location")?).await?;
+        let location = json_str(&asset, "location")?;
+        if location.trim().is_empty() {
+            bail!("Asset download URL is not available!");
+        }
+        let file = self.client.get_bytes(location).await?;
         Ok((file, asset_type))
     }
 
@@ -121,7 +129,11 @@ impl RobloxModelApi {
     /// a picture.
     pub async fn image_file(&self, image_id: i64) -> Result<String> {
         let asset = self.request_asset(image_id).await?;
-        let file = self.client.get_bytes(json_str(&asset, "location")?).await?;
+        let location = json_str(&asset, "location")?;
+        if location.trim().is_empty() {
+            bail!("Image download URL is not available!");
+        }
+        let file = self.client.get_bytes(location).await?;
         let Some(mime) = image_mime(&file) else {
             bail!("Image cant be downloaded!");
         };

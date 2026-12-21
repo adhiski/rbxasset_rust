@@ -315,7 +315,11 @@ impl RobloxAssetApi {
     async fn mesh_refs(&self, thumbnail_api: &str, with_pos: bool) -> Result<MeshRefs> {
         let batch = self.client.get_json(thumbnail_api).await?;
 
-        let Some(mesh_url) = batch.get("imageUrl").and_then(Value::as_str) else {
+        let Some(mesh_url) = batch
+            .get("imageUrl")
+            .and_then(Value::as_str)
+            .filter(|u| !u.trim().is_empty())
+        else {
             let state = batch
                 .get("state")
                 .and_then(Value::as_str)
