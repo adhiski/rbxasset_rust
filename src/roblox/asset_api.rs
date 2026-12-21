@@ -170,6 +170,28 @@ impl RobloxAssetApi {
             .get_public_json(&format!("https://avatar.roblox.com/v2/avatar/users/{user_id}/avatar"))
             .await
             .ok()?;
+        self.rig_files_from(avatar).await
+    }
+
+    /// The `rig/` files of a bundle's outfit zip, from Roblox's outfit details.
+    async fn outfit_rig_files(&self, outfit_id: i64) -> Option<RigFiles> {
+        let outfit = self
+            .client
+            .get_public_json(&format!("https://avatar.roblox.com/v3/outfits/{outfit_id}/details"))
+            .await
+            .ok()?;
+        self.rig_files_from(outfit).await
+    }
+
+    async fn rig_files_from(&self, mut avatar: Value) -> Option<RigFiles> {
+        // Outfit details use `scale` (singular) while user avatars use `scales`.
+        if let Value::Object(map) = &mut avatar {
+            if !map.contains_key("scales") {
+                if let Some(scale) = map.get("scale").cloned() {
+                    map.insert("scales".to_string(), scale);
+                }
+            }
+        }
 
         let assets = avatar.get("assets").and_then(Value::as_array)?;
         let of_types = |types: &[i64]| -> Vec<i64> {
@@ -283,7 +305,8 @@ impl RobloxAssetApi {
                 true,
             )
             .await?;
-        self.zip_mesh(&bundle_id.to_string(), &refs, None).await
+        let rig = self.outfit_rig_files(outfit_id).await;
+        self.zip_mesh(&bundle_id.to_string(), &refs, rig.as_ref()).await
     }
 
     // ---- shared ---------------------------------------------------------
