@@ -43,11 +43,11 @@ const RIG_MODEL_ID: i64 = 11829118051;
 /// DynamicHead 79: the body parts, which move the rig's joints to fit them.
 const BODY_PART_TYPES: &[i64] = &[17, 27, 28, 29, 30, 31, ASSET_TYPE_DYNAMIC_HEAD];
 
-/// Hat 8, accessories 41-47 (hair, face, neck, shoulder, front, back, waist),
+/// Hat 8, gear 19, accessories 41-47 (hair, face, neck, shoulder, front, back, waist),
 /// 57-58 (ear, eye), layered clothing 64-72 and eyebrows/eyelashes 76-77:
 /// their attachments say which part each one is on, so it follows that
 /// part's bone.
-const ACCESSORY_TYPES: &[i64] = &[8, 41, 42, 43, 44, 45, 46, 47, 57, 58, 64, 65, 66, 67, 68, 69, 70, 71, 72, 76, 77];
+const ACCESSORY_TYPES: &[i64] = &[8, 19, 41, 42, 43, 44, 45, 46, 47, 57, 58, 64, 65, 66, 67, 68, 69, 70, 71, 72, 76, 77];
 
 /// Downloads avatars, catalog items and bundles as zipped OBJ models.
 pub struct RobloxAssetApi {
