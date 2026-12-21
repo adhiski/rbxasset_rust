@@ -98,7 +98,7 @@ impl RobloxModelApi {
         }
         // Heads come as a legacy SpecialMesh by default. Dynamic heads then
         // lose their real mesh, face texture and cage; the MeshPart format has
-        // them (it is what Roblox's avatar code and BTRoblox ask for).
+        // them (it is what Roblox's avatar code asks for).
         let asset = if asset_type == ASSET_TYPE_HEAD || asset_type == ASSET_TYPE_DYNAMIC_HEAD {
             self.request_asset_format(asset_id, "avatar_meshpart_head").await.unwrap_or(asset)
         } else {
@@ -116,9 +116,9 @@ impl RobloxModelApi {
         Ok(data_url("text/plain", mesh_to_obj(&mesh)?.as_bytes()))
     }
 
-    /// Like BTRoblox, this does not check the asset's type: textures come as
-    /// more than just Image assets (the Korblox legs, for one), so what counts
-    /// is that the file is a picture.
+    /// Does not check the asset's type: textures come as more than just Image
+    /// assets (the Korblox legs, for one), so what counts is that the file is
+    /// a picture.
     pub async fn image_file(&self, image_id: i64) -> Result<String> {
         let asset = self.request_asset(image_id).await?;
         let file = self.client.get_bytes(json_str(&asset, "location")?).await?;
